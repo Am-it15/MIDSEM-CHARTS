@@ -2,8 +2,9 @@
 CO Chart Generator - charts-only Streamlit app.
 
 Enter the subject, the number of course outcomes (COs) and the marks for
-each CO and each Bloom's taxonomy level (L1 to L6). Press Tab to move to
-the next mark, then press "Update totals and charts".
+each CO and each Bloom's taxonomy level (L1 to L6). Totals and charts
+update automatically as marks are entered. Press Tab to move to the next
+mark.
 
 Rules
   * The CO marks total and the Bloom marks total must both equal 42.
@@ -26,7 +27,6 @@ import zipfile
 
 import matplotlib
 import numpy as np
-import pandas as pd  # used by to_int_marks
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
@@ -66,6 +66,18 @@ CHART_TITLES = {
 
 CHART_ORDER = ["co_marks", "bloom", "mapping"]
 
+# Hides the -/+ stepper buttons and browser spin arrows on the mark boxes.
+HIDE_STEPPERS_CSS = """
+<style>
+div[data-testid="stNumberInput"] button { display: none !important; }
+input[type=number]::-webkit-inner-spin-button,
+input[type=number]::-webkit-outer-spin-button {
+    -webkit-appearance: none; margin: 0;
+}
+input[type=number] { -moz-appearance: textfield; }
+</style>
+"""
+
 
 # --------------------------------------------------------------------------
 # Data helpers
@@ -95,9 +107,9 @@ def validate_totals(co_marks, bl_marks):
     co_total = sum(co_marks)
     bl_total = sum(bl_marks)
     if abs(co_total - TOTAL_MARKS) > 1e-9:
-        problems.append(f"CO marks total is {co_total:g}; it must be {TOTAL_MARKS}.")
+        problems.append(f"CO marks total is {co_total}; it must be {TOTAL_MARKS}.")
     if abs(bl_total - TOTAL_MARKS) > 1e-9:
-        problems.append(f"Bloom marks total is {bl_total:g}; it must be {TOTAL_MARKS}.")
+        problems.append(f"Bloom marks total is {bl_total}; it must be {TOTAL_MARKS}.")
     return problems
 
 
@@ -108,12 +120,6 @@ def _keep_nonzero(labels, values):
 
 def safe_name(text):
     return re.sub(r"[^A-Za-z0-9_-]+", "_", text.strip()).strip("_") or "subject"
-
-
-def to_int_marks(series):
-    """Whole-number marks from a column of values. Blank cells count as 0."""
-    numbers = pd.to_numeric(series, errors="coerce").fillna(0).round()
-    return [max(int(v), 0) for v in numbers]
 
 
 # --------------------------------------------------------------------------
@@ -230,17 +236,24 @@ def build_docx(subject, jpgs):
     return buf.getvalue()
 
 
-# Hides the -/+ stepper buttons and browser spin arrows on the mark boxes.
-HIDE_STEPPERS_CSS = """
-<style>
-div[data-testid="stNumberInput"] button { display: none !important; }
-input[type=number]::-webkit-inner-spin-button,
-input[type=number]::-webkit-outer-spin-button {
-    -webkit-appearance: none; margin: 0;
-}
-input[type=number] { -moz-appearance: textfield; }
-</style>
-"""
+@st.cache_data(show_spinner=False)
+def build_outputs(subject, n_co, co_marks, bl_marks):
+    """All chart files for one set of inputs. Cached, so unchanged inputs are instant."""
+    base = safe_name(subject)
+    cos = co_labels(n_co)
+    jpgs = build_jpgs(cos, list(co_marks), bloom_labels(), list(bl_marks))
+    names = {
+        "co_marks": f"{base}_CO_marks.jpg",
+        "bloom": f"{base}_Bloom_marks.jpg",
+        "mapping": f"{base}_CO_mapping.jpg",
+    }
+    return {
+        "jpgs": jpgs,
+        "names": names,
+        "zip": zip_files({names[k]: v for k, v in jpgs.items()}),
+        "docx": build_docx(subject.strip() or "Subject", jpgs),
+        "base": base,
+    }
 
 
 # --------------------------------------------------------------------------
@@ -267,32 +280,15 @@ def marks_rows(title, item_name, labels, key_prefix):
     return values
 
 
-def main():
-    st.set_page_config(page_title="CO Chart Generator", layout="wide")
-    st.markdown(HIDE_STEPPERS_CSS, unsafe_allow_html=True)
-    st.title("CO Chart Generator")
-    st.caption("Type a whole-number mark and press Tab to move to the next row. "
-               "Press Update totals and charts when finished. "
-               f"Both totals must equal {TOTAL_MARKS}.")
-
-    with st.sidebar:
-        st.header("Subject")
-        subject = st.text_input("Subject name (used in file names)", value=SAMPLE_SUBJECT)
-        n_co = int(st.selectbox("Number of course outcomes (COs)",
-                                options=list(range(1, MAX_COS + 1)),
-                                index=SAMPLE_CO_COUNT - 1))
-        st.caption("Changing the number of COs resets the CO table.")
-
-    # One form holds every mark box, so Tab moves between them without
-    # reloading the page. Values are applied when the form is submitted.
-    with st.form("marks_form"):
-        co_marks = marks_rows("Course outcome marks", "CO", co_labels(n_co),
-                              key_prefix=f"co_mark_{n_co}")
-        st.divider()
-        bl_marks = marks_rows("Bloom's taxonomy marks", "Bloom Level", bloom_labels(),
-                              key_prefix="bl_mark")
-        st.divider()
-        st.form_submit_button("Update totals and charts", type="primary")
+@st.fragment
+def marks_and_charts(subject, n_co):
+    """Marks, totals and charts. Only this part reruns when a mark changes."""
+    co_marks = marks_rows("Course outcome marks", "CO", co_labels(n_co),
+                          key_prefix=f"co_mark_{n_co}")
+    st.divider()
+    bl_marks = marks_rows("Bloom's taxonomy marks", "Bloom Level", bloom_labels(),
+                          key_prefix="bl_mark")
+    st.divider()
 
     co_total = sum(co_marks)
     bl_total = sum(bl_marks)
@@ -307,13 +303,8 @@ def main():
                  f"{TOTAL_MARKS}.")
         return
 
-    base = safe_name(subject)
-    jpgs = build_jpgs(co_labels(n_co), co_marks, bloom_labels(), bl_marks)
-    jpg_names = {
-        "co_marks": f"{base}_CO_marks.jpg",
-        "bloom": f"{base}_Bloom_marks.jpg",
-        "mapping": f"{base}_CO_mapping.jpg",
-    }
+    out = build_outputs(subject, n_co, tuple(co_marks), tuple(bl_marks))
+    jpgs, names = out["jpgs"], out["names"]
 
     st.subheader("Charts")
     c1, c2 = st.columns(2)
@@ -325,17 +316,33 @@ def main():
 
     st.subheader("Downloads")
     d1, d2, d3, d4, d5 = st.columns(5)
-    for col, key, label in zip((d1, d2, d3),
-                               CHART_ORDER,
+    for col, key, label in zip((d1, d2, d3), CHART_ORDER,
                                ("CO marks (.jpg)", "Bloom marks (.jpg)", "CO mapping (.jpg)")):
-        col.download_button(label, jpgs[key], file_name=jpg_names[key], mime="image/jpeg")
-    d4.download_button("All charts (.zip)",
-                       zip_files({jpg_names[k]: v for k, v in jpgs.items()}),
-                       file_name=f"{base}_charts.zip", mime="application/zip")
-    d5.download_button("All charts (Word .docx)",
-                       build_docx(subject.strip() or "Subject", jpgs),
-                       file_name=f"{base}_charts.docx",
+        col.download_button(label, jpgs[key], file_name=names[key], mime="image/jpeg")
+    d4.download_button("All charts (.zip)", out["zip"],
+                       file_name=f"{out['base']}_charts.zip", mime="application/zip")
+    d5.download_button("All charts (Word .docx)", out["docx"],
+                       file_name=f"{out['base']}_charts.docx",
                        mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+
+
+def main():
+    st.set_page_config(page_title="CO Chart Generator", layout="wide")
+    st.markdown(HIDE_STEPPERS_CSS, unsafe_allow_html=True)
+    st.title("CO Chart Generator")
+    st.caption("Enter whole-number marks. Totals and charts update automatically; "
+               "press Tab to move to the next mark. "
+               f"Both totals must equal {TOTAL_MARKS}.")
+
+    with st.sidebar:
+        st.header("Subject")
+        subject = st.text_input("Subject name (used in file names)", value=SAMPLE_SUBJECT)
+        n_co = int(st.selectbox("Number of course outcomes (COs)",
+                                options=list(range(1, MAX_COS + 1)),
+                                index=SAMPLE_CO_COUNT - 1))
+        st.caption("Changing the number of COs resets the CO table.")
+
+    marks_and_charts(subject, n_co)
 
 
 if __name__ == "__main__":
