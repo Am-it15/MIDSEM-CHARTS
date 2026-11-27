@@ -157,25 +157,19 @@ def bloom_jpg(levels, marks):
         counterclock=False,
         wedgeprops={"edgecolor": "white"},
     )
-    # Each label sits outside the pie and is joined to its slice by a leader line.
+    # Each label sits outside the pie and is joined to its slice by a leader line
+    # made of two straight segments: radial out from the slice, then horizontal to the text.
     for lab, val, wedge in zip(labels, values, wedges):
-        angle = (wedge.theta2 - wedge.theta1) / 2.0 + wedge.theta1
-        x = np.cos(np.deg2rad(angle))
-        y = np.sin(np.deg2rad(angle))
-        align = "left" if x >= 0 else "right"
-        ax.annotate(
-            f"{lab}: {val / total * 100:.1f}%",
-            xy=(x, y),
-            xytext=(1.25 * np.sign(x), 1.25 * y),
-            ha=align,
-            va="center",
-            fontsize=11,
-            arrowprops={
-                "arrowstyle": "-",
-                "color": "#444444",
-                "connectionstyle": f"angle,angleA=0,angleB={angle}",
-            },
-        )
+        angle = np.deg2rad((wedge.theta2 - wedge.theta1) / 2.0 + wedge.theta1)
+        x, y = np.cos(angle), np.sin(angle)
+        elbow_x, elbow_y = 1.12 * x, 1.12 * y
+        side = 1.0 if x >= 0 else -1.0
+        end_x = 1.2 * side
+        ax.plot([x, elbow_x, end_x], [y, elbow_y, elbow_y],
+                color="#444444", linewidth=0.9, zorder=1)
+        ax.text(end_x + 0.03 * side, elbow_y,
+                f"{lab}: {val / total * 100:.1f}%",
+                ha="left" if side > 0 else "right", va="center", fontsize=11)
     ax.set_xlim(-1.6, 1.6)
     ax.set_ylim(-1.45, 1.6)
     ax.axis("equal")
