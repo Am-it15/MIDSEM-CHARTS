@@ -37,7 +37,7 @@ TOTAL_MARKS = 42
 MAX_COS = 12
 BLOOM_LEVELS = 6
 
-# Default subject and CO count. All mark inputs start at 0.
+# Default subject and CO count. Mark inputs start empty.
 SAMPLE_SUBJECT = "Programming in C"
 SAMPLE_CO_COUNT = 4
 
@@ -223,6 +223,19 @@ def build_docx(subject, jpgs):
     return buf.getvalue()
 
 
+# Hides the -/+ stepper buttons and the browser spin arrows on number inputs.
+HIDE_STEPPERS_CSS = """
+<style>
+div[data-testid="stNumberInput"] button { display: none !important; }
+input[type=number]::-webkit-inner-spin-button,
+input[type=number]::-webkit-outer-spin-button {
+    -webkit-appearance: none; margin: 0;
+}
+input[type=number] { -moz-appearance: textfield; }
+</style>
+"""
+
+
 # --------------------------------------------------------------------------
 # Streamlit UI
 # --------------------------------------------------------------------------
@@ -236,10 +249,12 @@ def marks_rows(form_title, labels, key_prefix):
     for i, label in enumerate(labels):
         left, right = st.columns([1, 2])
         left.markdown(f"**{label}**")
-        values.append(float(right.number_input(
+        # value=None leaves the box empty; an empty box counts as 0 marks.
+        entered = right.number_input(
             f"{label} marks", min_value=0.0, step=0.5,
-            value=0.0, key=f"{key_prefix}_{i}",
-            label_visibility="collapsed")))
+            value=None, key=f"{key_prefix}_{i}",
+            label_visibility="collapsed")
+        values.append(0.0 if entered is None else float(entered))
     return values
 
 
@@ -298,6 +313,7 @@ def marks_and_charts(subject, n_co):
 
 def main():
     st.set_page_config(page_title="CO Chart Generator", layout="wide")
+    st.markdown(HIDE_STEPPERS_CSS, unsafe_allow_html=True)
     st.title("CO Chart Generator")
     st.caption("Enter the marks. Totals and charts update as you go; press Tab to move "
                f"to the next mark. Both totals must equal {TOTAL_MARKS}.")
