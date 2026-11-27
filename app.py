@@ -136,7 +136,6 @@ def co_marks_jpg(cos, marks):
     bars = ax.bar(labels, values, color=BAR_COLOR, edgecolor=BAR_EDGE)
     ax.bar_label(bars, padding=3, fontsize=10)
     ax.set_title(CHART_TITLES["co_marks"], fontsize=14, fontweight="bold")
-    ax.set_xlabel("Course Outcome")
     ax.set_ylabel("Marks")
     ax.set_ylim(0, max(values) * 1.15)
     ax.grid(axis="y", alpha=0.3)
@@ -149,13 +148,19 @@ def bloom_jpg(levels, marks):
     if not values:
         return _empty_jpg(CHART_TITLES["bloom"])
     total = sum(values)
-    fig, ax = plt.subplots(figsize=(8, 7))
+    # Name, percentage and marks are written outside each slice.
+    slice_text = [
+        f"{lab}\n{val / total * 100:.1f}% ({val:g} marks)"
+        for lab, val in zip(labels, values)
+    ]
+    fig, ax = plt.subplots(figsize=(9, 7))
     ax.pie(
         values,
-        labels=labels,
+        labels=slice_text,
         colors=[BLOOM_COLORS[lab] for lab in labels],
-        autopct=lambda p: f"{p:.1f}%\n({round(p * total / 100):g} marks)",
+        labeldistance=1.15,
         startangle=90,
+        counterclock=False,
         wedgeprops={"edgecolor": "white"},
         textprops={"fontsize": 10},
     )
@@ -174,7 +179,6 @@ def mapping_jpg(cos, marks):
                   edgecolor="#1F4E79")
     ax.bar_label(bars, labels=[f"Level {v}" for v in values], padding=3, fontsize=10)
     ax.set_title(CHART_TITLES["mapping"], fontsize=14, fontweight="bold")
-    ax.set_xlabel("Course Outcome")
     ax.set_ylabel("Mapping level")
     ax.set_yticks([1, 2, 3])
     ax.set_ylim(0, 3.6)
