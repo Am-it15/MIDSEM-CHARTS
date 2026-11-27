@@ -26,6 +26,7 @@ import zipfile
 
 import matplotlib
 import numpy as np
+import pandas as pd
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
@@ -107,6 +108,12 @@ def _keep_nonzero(labels, values):
 
 def safe_name(text):
     return re.sub(r"[^A-Za-z0-9_-]+", "_", text.strip()).strip("_") or "subject"
+
+
+def to_int_marks(series):
+    """Whole-number marks from a table column. Blank cells count as 0."""
+    numbers = pd.to_numeric(series, errors="coerce").fillna(0).round()
+    return [max(int(v), 0) for v in numbers]
 
 
 # --------------------------------------------------------------------------
@@ -223,55 +230,43 @@ def build_docx(subject, jpgs):
     return buf.getvalue()
 
 
-# Hides the -/+ stepper buttons and the browser spin arrows on number inputs.
-HIDE_STEPPERS_CSS = """
-<style>
-div[data-testid="stNumberInput"] button { display: none !important; }
-input[type=number]::-webkit-inner-spin-button,
-input[type=number]::-webkit-outer-spin-button {
-    -webkit-appearance: none; margin: 0;
-}
-input[type=number] { -moz-appearance: textfield; }
-</style>
-"""
-
-
 # --------------------------------------------------------------------------
 # Streamlit UI
 # --------------------------------------------------------------------------
-def marks_rows(form_title, labels, key_prefix):
-    """Table-style section: one row per item, label on the left, input on the right."""
-    st.subheader(form_title)
-    head_left, head_right = st.columns([1, 2])
-    head_left.markdown("**Item**")
-    head_right.markdown("**Marks**")
-    values = []
-    for i, label in enumerate(labels):
-        left, right = st.columns([1, 2])
-        left.markdown(f"**{label}**")
-        # value=None leaves the box empty; an empty box counts as 0 marks.
-        entered = right.number_input(
-            f"{label} marks", min_value=0.0, step=0.5,
-            value=None, key=f"{key_prefix}_{i}",
-            label_visibility="collapsed")
-        values.append(0.0 if entered is None else float(entered))
-    return values
+def marks_table(title, item_name, item_labels, key):
+    """Editable table: item label on the left, whole-number marks on the right."""
+    st.subheader(title)
+    table = pd.DataFrame({
+        item_name: item_labels,
+        "Marks": [np.nan] * len(item_labels),   # blank until a mark is typed
+    })
+    edited = st.data_editor(
+        table,
+        key=key,
+        hide_index=True,
+        num_rows="fixed",
+        disabled=[item_name],
+        column_config={
+            "Marks": st.column_config.NumberColumn(
+                "Marks", min_value=0, max_value=TOTAL_MARKS, step=1, format="%d"),
+        },
+    )
+    return to_int_marks(edited["Marks"])
 
 
 @st.fragment
 def marks_and_charts(subject, n_co):
-    """Inputs, totals and charts. Only this part reruns when a mark changes,
-    so totals and charts update quickly and Tab keeps working between inputs."""
-    co_marks = marks_rows("1. Course outcome marks", co_labels(n_co), "co_mark")
-    st.divider()
-    bl_marks = marks_rows("2. Bloom's taxonomy marks", bloom_labels(), "bl_mark")
-    st.divider()
+    """Tables, totals and charts. Only this part reruns when a mark changes."""
+    co_marks = marks_table("Course outcome marks", "CO", co_labels(n_co),
+                           key=f"co_table_{n_co}")
+    bl_marks = marks_table("Bloom's taxonomy marks", "Bloom Level", bloom_labels(),
+                           key="bloom_table")
 
     co_total = sum(co_marks)
     bl_total = sum(bl_marks)
     m1, m2, m3 = st.columns(3)
-    m1.metric("Total marks (CO)", f"{co_total:g} / {TOTAL_MARKS}")
-    m2.metric("Total marks (Bloom)", f"{bl_total:g} / {TOTAL_MARKS}")
+    m1.metric("Total marks (CO)", f"{co_total} / {TOTAL_MARKS}")
+    m2.metric("Total marks (Bloom)", f"{bl_total} / {TOTAL_MARKS}")
     m3.metric("COs with marks", sum(1 for m in co_marks if m > 0))
 
     problems = validate_totals(co_marks, bl_marks)
@@ -313,20 +308,19 @@ def marks_and_charts(subject, n_co):
 
 def main():
     st.set_page_config(page_title="CO Chart Generator", layout="wide")
-    st.markdown(HIDE_STEPPERS_CSS, unsafe_allow_html=True)
     st.title("CO Chart Generator")
-    st.caption("Enter the marks. Totals and charts update as you go; press Tab to move "
-               f"to the next mark. Both totals must equal {TOTAL_MARKS}.")
+    st.caption("Enter whole-number marks in the tables. Totals and charts update as you go. "
+               f"Both totals must equal {TOTAL_MARKS}.")
 
     with st.sidebar:
         st.header("Subject")
         subject = st.text_input("Subject name (used in file names)", value=SAMPLE_SUBJECT)
-        n_co = int(st.number_input("Number of course outcomes (COs)",
-                                   min_value=1, max_value=MAX_COS,
-                                   value=SAMPLE_CO_COUNT, step=1))
-        st.markdown("Changing the number of COs adds or removes CO rows.")
+        n_co = st.selectbox("Number of course outcomes (COs)",
+                            options=list(range(1, MAX_COS + 1)),
+                            index=SAMPLE_CO_COUNT - 1)
+        st.caption("Changing the number of COs resets the CO table.")
 
-    marks_and_charts(subject, n_co)
+    marks_and_charts(subject, int(n_co))
 
 
 if __name__ == "__main__":
