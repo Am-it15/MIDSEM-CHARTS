@@ -212,39 +212,47 @@ def zip_files(files):
 # --------------------------------------------------------------------------
 # Streamlit UI
 # --------------------------------------------------------------------------
+def marks_rows(form_title, labels, samples, key_prefix):
+    """Table-style section: one row per item, label on the left, input on the right.
+
+    Each row is a real input inside the form, so Tab moves to the next row.
+    """
+    st.subheader(form_title)
+    head_left, head_right = st.columns([1, 2])
+    head_left.markdown("**Item**")
+    head_right.markdown("**Marks**")
+    values = []
+    for i, label in enumerate(labels):
+        left, right = st.columns([1, 2])
+        left.markdown(f"**{label}**")
+        values.append(float(right.number_input(
+            f"{label} marks", min_value=0.0, step=0.5,
+            value=sample_value(samples, i), key=f"{key_prefix}_{i}",
+            label_visibility="collapsed")))
+    return values
+
+
 def main():
     st.set_page_config(page_title="CO Chart Generator", layout="wide")
     st.title("CO Chart Generator")
-    st.caption("Type each value and press Tab to move to the next field. "
-               "Press Generate charts when finished. Both totals must equal "
-               f"{TOTAL_MARKS}.")
+    st.caption("Type each mark and press Tab to move to the next row. "
+               f"Press Generate charts when finished. Both totals must equal {TOTAL_MARKS}.")
 
-    # Everything is inside one form, so Tab moves between fields without
-    # reloading the page. Values are read when the form is submitted.
-    with st.form("marks_form"):
+    with st.sidebar:
+        st.header("Subject")
         subject = st.text_input("Subject name (used in file names)", value=SAMPLE_SUBJECT)
         n_co = int(st.number_input("Number of course outcomes (COs)",
                                    min_value=1, max_value=MAX_COS,
                                    value=SAMPLE_CO_COUNT, step=1))
+        st.markdown("Changing the number of COs adds or removes CO rows.")
 
-        left, right = st.columns(2)
-        with left:
-            st.subheader("Course outcome marks")
-            co_marks = [
-                float(st.number_input(
-                    f"CO{i} marks", min_value=0.0, step=0.5,
-                    value=sample_value(SAMPLE_CO_MARKS, i - 1), key=f"co_mark_{i}"))
-                for i in range(1, n_co + 1)
-            ]
-        with right:
-            st.subheader("Bloom's taxonomy marks")
-            bl_marks = [
-                float(st.number_input(
-                    f"L{i} marks", min_value=0.0, step=0.5,
-                    value=sample_value(SAMPLE_BLOOM_MARKS, i - 1), key=f"bl_mark_{i}"))
-                for i in range(1, BLOOM_LEVELS + 1)
-            ]
-
+    with st.form("marks_form"):
+        co_marks = marks_rows("1. Course outcome marks", co_labels(n_co),
+                              SAMPLE_CO_MARKS, "co_mark")
+        st.divider()
+        bl_marks = marks_rows("2. Bloom's taxonomy marks", bloom_labels(),
+                              SAMPLE_BLOOM_MARKS, "bl_mark")
+        st.divider()
         st.form_submit_button("Generate charts", type="primary")
 
     co_total = sum(co_marks)
