@@ -2,17 +2,20 @@
 CO Chart Generator - charts-only Streamlit app.
 
 Enter the subject, the number of course outcomes (COs) and the marks for
-each CO and each Bloom's taxonomy level (L1 to L6). Press Tab to move to
-the next field and press "Generate charts" when finished.
+each CO and each Bloom's taxonomy level (L1 to L6). Totals and charts
+update as you enter marks. Press Tab to move to the next mark.
 
 Rules
   * The CO marks total and the Bloom marks total must both equal 42.
-    Charts are drawn only when both totals are 42.
+    Charts are shown only when both totals are 42.
   * COs or Bloom levels with 0 marks are left out of their chart.
   * COURSE OUTCOME MAPPING shows a level per CO, from the CO's marks:
         1 to 5 marks    -> level 1
         6 to 10 marks   -> level 2
         11 or more      -> level 3
+
+Outputs: each chart as JPG, all charts as a ZIP, and all charts in one
+Word (.docx) file that can be opened and copied into any document.
 
 Run:  streamlit run app.py
 """
@@ -27,6 +30,8 @@ import numpy as np
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import streamlit as st  # noqa: E402
+from docx import Document  # noqa: E402
+from docx.shared import Inches  # noqa: E402
 
 TOTAL_MARKS = 42
 MAX_COS = 12
@@ -57,6 +62,8 @@ CHART_TITLES = {
     "bloom": "BLOOM'S TAXONOMY LEVEL-WISE MARK DISTRIBUTION",
     "mapping": "COURSE OUTCOME MAPPING",
 }
+
+CHART_ORDER = ["co_marks", "bloom", "mapping"]
 
 
 # --------------------------------------------------------------------------
@@ -203,13 +210,24 @@ def zip_files(files):
 
 
 # --------------------------------------------------------------------------
+# Word export
+# --------------------------------------------------------------------------
+def build_docx(subject, jpgs):
+    """One Word file with a heading and the three charts, one after another."""
+    doc = Document()
+    doc.add_heading(subject, level=1)
+    for key in CHART_ORDER:
+        doc.add_picture(io.BytesIO(jpgs[key]), width=Inches(6.0))
+    buf = io.BytesIO()
+    doc.save(buf)
+    return buf.getvalue()
+
+
+# --------------------------------------------------------------------------
 # Streamlit UI
 # --------------------------------------------------------------------------
 def marks_rows(form_title, labels, key_prefix):
-    """Table-style section: one row per item, label on the left, input on the right.
-
-    Each row is a real input inside the form, so Tab moves to the next row.
-    """
+    """Table-style section: one row per item, label on the left, input on the right."""
     st.subheader(form_title)
     head_left, head_right = st.columns([1, 2])
     head_left.markdown("**Item**")
@@ -225,26 +243,14 @@ def marks_rows(form_title, labels, key_prefix):
     return values
 
 
-def main():
-    st.set_page_config(page_title="CO Chart Generator", layout="wide")
-    st.title("CO Chart Generator")
-    st.caption("Type each mark and press Tab to move to the next row. "
-               f"Press Generate charts when finished. Both totals must equal {TOTAL_MARKS}.")
-
-    with st.sidebar:
-        st.header("Subject")
-        subject = st.text_input("Subject name (used in file names)", value=SAMPLE_SUBJECT)
-        n_co = int(st.number_input("Number of course outcomes (COs)",
-                                   min_value=1, max_value=MAX_COS,
-                                   value=SAMPLE_CO_COUNT, step=1))
-        st.markdown("Changing the number of COs adds or removes CO rows.")
-
-    with st.form("marks_form"):
-        co_marks = marks_rows("1. Course outcome marks", co_labels(n_co), "co_mark")
-        st.divider()
-        bl_marks = marks_rows("2. Bloom's taxonomy marks", bloom_labels(), "bl_mark")
-        st.divider()
-        st.form_submit_button("Generate charts", type="primary")
+@st.fragment
+def marks_and_charts(subject, n_co):
+    """Inputs, totals and charts. Only this part reruns when a mark changes,
+    so totals and charts update quickly and Tab keeps working between inputs."""
+    co_marks = marks_rows("1. Course outcome marks", co_labels(n_co), "co_mark")
+    st.divider()
+    bl_marks = marks_rows("2. Bloom's taxonomy marks", bloom_labels(), "bl_mark")
+    st.divider()
 
     co_total = sum(co_marks)
     bl_total = sum(bl_marks)
@@ -255,12 +261,12 @@ def main():
 
     problems = validate_totals(co_marks, bl_marks)
     if problems:
-        st.error(" ".join(problems) + " Correct the marks and press Generate charts.")
+        st.error(" ".join(problems) + " Charts appear when both totals are "
+                 f"{TOTAL_MARKS}.")
         return
 
     base = safe_name(subject)
-    cos = co_labels(n_co)
-    jpgs = build_jpgs(cos, co_marks, bloom_labels(), bl_marks)
+    jpgs = build_jpgs(co_labels(n_co), co_marks, bloom_labels(), bl_marks)
     jpg_names = {
         "co_marks": f"{base}_CO_marks.jpg",
         "bloom": f"{base}_Bloom_marks.jpg",
@@ -276,14 +282,35 @@ def main():
     st.image(jpgs["mapping"])
 
     st.subheader("Downloads")
-    d1, d2, d3, d4 = st.columns(4)
+    d1, d2, d3, d4, d5 = st.columns(5)
     for col, key, label in zip((d1, d2, d3),
-                               ("co_marks", "bloom", "mapping"),
+                               CHART_ORDER,
                                ("CO marks (.jpg)", "Bloom marks (.jpg)", "CO mapping (.jpg)")):
         col.download_button(label, jpgs[key], file_name=jpg_names[key], mime="image/jpeg")
     d4.download_button("All charts (.zip)",
                        zip_files({jpg_names[k]: v for k, v in jpgs.items()}),
                        file_name=f"{base}_charts.zip", mime="application/zip")
+    d5.download_button("All charts (Word .docx)",
+                       build_docx(subject.strip() or "Subject", jpgs),
+                       file_name=f"{base}_charts.docx",
+                       mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+
+
+def main():
+    st.set_page_config(page_title="CO Chart Generator", layout="wide")
+    st.title("CO Chart Generator")
+    st.caption("Enter the marks. Totals and charts update as you go; press Tab to move "
+               f"to the next mark. Both totals must equal {TOTAL_MARKS}.")
+
+    with st.sidebar:
+        st.header("Subject")
+        subject = st.text_input("Subject name (used in file names)", value=SAMPLE_SUBJECT)
+        n_co = int(st.number_input("Number of course outcomes (COs)",
+                                   min_value=1, max_value=MAX_COS,
+                                   value=SAMPLE_CO_COUNT, step=1))
+        st.markdown("Changing the number of COs adds or removes CO rows.")
+
+    marks_and_charts(subject, n_co)
 
 
 if __name__ == "__main__":
