@@ -1,11 +1,13 @@
 """
 CO Chart Generator - charts-only Streamlit app.
 
-Enter the marks for each course outcome (CO) and each Bloom's taxonomy
-level (L1 to L6). The app draws three charts and lets you download them
-as JPG images.
+Enter the subject, the number of course outcomes (COs) and the marks for
+each CO and each Bloom's taxonomy level (L1 to L6). Press Tab to move to
+the next field and press "Generate charts" when finished.
 
-Chart rules
+Rules
+  * The CO marks total and the Bloom marks total must both equal 42.
+    Charts are drawn only when both totals are 42.
   * COs or Bloom levels with 0 marks are left out of their chart.
   * COURSE OUTCOME MAPPING shows a level per CO, from the CO's marks:
         1 to 5 marks    -> level 1
@@ -24,13 +26,15 @@ import numpy as np
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
-import pandas as pd  # noqa: E402
 import streamlit as st  # noqa: E402
 
+TOTAL_MARKS = 42
 MAX_COS = 12
 BLOOM_LEVELS = 6
 
 # Example values, used as defaults so the charts can be seen immediately.
+SAMPLE_SUBJECT = "Programming in C"
+SAMPLE_CO_COUNT = 4
 SAMPLE_CO_MARKS = [9, 11, 5, 17]
 SAMPLE_BLOOM_MARKS = [12, 18, 12, 0, 0, 0]
 
@@ -79,27 +83,21 @@ def level_for_marks(marks):
     return 3
 
 
-def _padded(values, size):
-    """Use the sample values for the first rows and zeros for the rest."""
-    return [values[i] if i < len(values) else 0 for i in range(size)]
+def sample_value(values, index):
+    """Sample default for position `index`, or 0 when there is no sample."""
+    return float(values[index]) if index < len(values) else 0.0
 
 
-def default_co_table(n_co):
-    return pd.DataFrame({
-        "CO": co_labels(n_co),
-        "Marks": [float(v) for v in _padded(SAMPLE_CO_MARKS, n_co)],
-    })
-
-
-def default_bloom_table():
-    return pd.DataFrame({
-        "Bloom Level": bloom_labels(),
-        "Marks": [float(v) for v in SAMPLE_BLOOM_MARKS],
-    })
-
-
-def _numbers(series):
-    return pd.to_numeric(series, errors="coerce").fillna(0).clip(lower=0)
+def validate_totals(co_marks, bl_marks):
+    """Return a list of problems. An empty list means both totals equal TOTAL_MARKS."""
+    problems = []
+    co_total = sum(co_marks)
+    bl_total = sum(bl_marks)
+    if abs(co_total - TOTAL_MARKS) > 1e-9:
+        problems.append(f"CO marks total is {co_total:g}; it must be {TOTAL_MARKS}.")
+    if abs(bl_total - TOTAL_MARKS) > 1e-9:
+        problems.append(f"Bloom marks total is {bl_total:g}; it must be {TOTAL_MARKS}.")
+    return problems
 
 
 def _keep_nonzero(labels, values):
@@ -217,62 +215,53 @@ def zip_files(files):
 def main():
     st.set_page_config(page_title="CO Chart Generator", layout="wide")
     st.title("CO Chart Generator")
-    st.caption("Enter the marks for each course outcome and Bloom level. "
-               "The charts update as you type and can be downloaded as JPG.")
+    st.caption("Type each value and press Tab to move to the next field. "
+               "Press Generate charts when finished. Both totals must equal "
+               f"{TOTAL_MARKS}.")
 
-    with st.sidebar:
-        st.header("Subject")
-        subject = st.text_input("Subject name (used in file names)", value="Programming in C")
+    # Everything is inside one form, so Tab moves between fields without
+    # reloading the page. Values are read when the form is submitted.
+    with st.form("marks_form"):
+        subject = st.text_input("Subject name (used in file names)", value=SAMPLE_SUBJECT)
         n_co = int(st.number_input("Number of course outcomes (COs)",
-                                   min_value=1, max_value=MAX_COS, value=4, step=1))
-        st.markdown("Changing the number of COs resets the CO table.")
+                                   min_value=1, max_value=MAX_COS,
+                                   value=SAMPLE_CO_COUNT, step=1))
 
-    cos = co_labels(n_co)
+        left, right = st.columns(2)
+        with left:
+            st.subheader("Course outcome marks")
+            co_marks = [
+                float(st.number_input(
+                    f"CO{i} marks", min_value=0.0, step=0.5,
+                    value=sample_value(SAMPLE_CO_MARKS, i - 1), key=f"co_mark_{i}"))
+                for i in range(1, n_co + 1)
+            ]
+        with right:
+            st.subheader("Bloom's taxonomy marks")
+            bl_marks = [
+                float(st.number_input(
+                    f"L{i} marks", min_value=0.0, step=0.5,
+                    value=sample_value(SAMPLE_BLOOM_MARKS, i - 1), key=f"bl_mark_{i}"))
+                for i in range(1, BLOOM_LEVELS + 1)
+            ]
 
-    st.subheader("1. Course outcome marks")
-    co_df = st.data_editor(
-        default_co_table(n_co),
-        key=f"co_table_{n_co}",
-        hide_index=True,
-        num_rows="fixed",
-        disabled=["CO"],
-        column_config={
-            "Marks": st.column_config.NumberColumn("Marks", min_value=0, step=0.5),
-        },
-    )
-
-    st.subheader("2. Bloom's taxonomy marks")
-    bl_df = st.data_editor(
-        default_bloom_table(),
-        key="bloom_table",
-        hide_index=True,
-        num_rows="fixed",
-        disabled=["Bloom Level"],
-        column_config={
-            "Marks": st.column_config.NumberColumn("Marks", min_value=0, step=0.5),
-        },
-    )
-
-    co_marks = _numbers(co_df["Marks"]).astype(float).tolist()
-    bl_marks = _numbers(bl_df["Marks"]).astype(float).tolist()
-    bloom_names = bloom_labels()
-    base = safe_name(subject)
+        st.form_submit_button("Generate charts", type="primary")
 
     co_total = sum(co_marks)
     bl_total = sum(bl_marks)
     m1, m2, m3 = st.columns(3)
-    m1.metric("Total marks (CO)", f"{co_total:g}")
-    m2.metric("Total marks (Bloom)", f"{bl_total:g}")
+    m1.metric("Total marks (CO)", f"{co_total:g} / {TOTAL_MARKS}")
+    m2.metric("Total marks (Bloom)", f"{bl_total:g} / {TOTAL_MARKS}")
     m3.metric("COs with marks", sum(1 for m in co_marks if m > 0))
 
-    if co_total == 0 and bl_total == 0:
-        st.info("Enter marks in the tables to generate the charts.")
+    problems = validate_totals(co_marks, bl_marks)
+    if problems:
+        st.error(" ".join(problems) + " Correct the marks and press Generate charts.")
         return
-    if abs(co_total - bl_total) > 1e-9:
-        st.warning(f"CO marks total ({co_total:g}) does not equal Bloom marks total "
-                   f"({bl_total:g}). Check the two tables.")
 
-    jpgs = build_jpgs(cos, co_marks, bloom_names, bl_marks)
+    base = safe_name(subject)
+    cos = co_labels(n_co)
+    jpgs = build_jpgs(cos, co_marks, bloom_labels(), bl_marks)
     jpg_names = {
         "co_marks": f"{base}_CO_marks.jpg",
         "bloom": f"{base}_Bloom_marks.jpg",
