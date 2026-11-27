@@ -32,11 +32,9 @@ TOTAL_MARKS = 42
 MAX_COS = 12
 BLOOM_LEVELS = 6
 
-# Example values, used as defaults so the charts can be seen immediately.
+# Default subject and CO count. All mark inputs start at 0.
 SAMPLE_SUBJECT = "Programming in C"
 SAMPLE_CO_COUNT = 4
-SAMPLE_CO_MARKS = [9, 11, 5, 17]
-SAMPLE_BLOOM_MARKS = [12, 18, 12, 0, 0, 0]
 
 BAR_COLOR = "#2E75B6"
 BAR_EDGE = "#1F4E79"
@@ -81,11 +79,6 @@ def level_for_marks(marks):
     if marks <= 10:
         return 2
     return 3
-
-
-def sample_value(values, index):
-    """Sample default for position `index`, or 0 when there is no sample."""
-    return float(values[index]) if index < len(values) else 0.0
 
 
 def validate_totals(co_marks, bl_marks):
@@ -212,7 +205,7 @@ def zip_files(files):
 # --------------------------------------------------------------------------
 # Streamlit UI
 # --------------------------------------------------------------------------
-def marks_rows(form_title, labels, samples, key_prefix):
+def marks_rows(form_title, labels, key_prefix):
     """Table-style section: one row per item, label on the left, input on the right.
 
     Each row is a real input inside the form, so Tab moves to the next row.
@@ -227,7 +220,7 @@ def marks_rows(form_title, labels, samples, key_prefix):
         left.markdown(f"**{label}**")
         values.append(float(right.number_input(
             f"{label} marks", min_value=0.0, step=0.5,
-            value=sample_value(samples, i), key=f"{key_prefix}_{i}",
+            value=0.0, key=f"{key_prefix}_{i}",
             label_visibility="collapsed")))
     return values
 
@@ -247,11 +240,9 @@ def main():
         st.markdown("Changing the number of COs adds or removes CO rows.")
 
     with st.form("marks_form"):
-        co_marks = marks_rows("1. Course outcome marks", co_labels(n_co),
-                              SAMPLE_CO_MARKS, "co_mark")
+        co_marks = marks_rows("1. Course outcome marks", co_labels(n_co), "co_mark")
         st.divider()
-        bl_marks = marks_rows("2. Bloom's taxonomy marks", bloom_labels(),
-                              SAMPLE_BLOOM_MARKS, "bl_mark")
+        bl_marks = marks_rows("2. Bloom's taxonomy marks", bloom_labels(), "bl_mark")
         st.divider()
         st.form_submit_button("Generate charts", type="primary")
 
