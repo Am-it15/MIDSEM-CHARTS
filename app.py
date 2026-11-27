@@ -2,8 +2,8 @@
 CO Chart Generator - charts-only Streamlit app.
 
 Enter the subject, the number of course outcomes (COs) and the marks for
-each CO and each Bloom's taxonomy level (L1 to L6). Totals and charts
-update as you enter marks. Press Tab to move to the next mark.
+each CO and each Bloom's taxonomy level (L1 to L6). Press Tab to move to
+the next mark, then press "Update totals and charts".
 
 Rules
   * The CO marks total and the Bloom marks total must both equal 42.
@@ -26,7 +26,7 @@ import zipfile
 
 import matplotlib
 import numpy as np
-import pandas as pd
+import pandas as pd  # used by to_int_marks
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
@@ -111,7 +111,7 @@ def safe_name(text):
 
 
 def to_int_marks(series):
-    """Whole-number marks from a table column. Blank cells count as 0."""
+    """Whole-number marks from a column of values. Blank cells count as 0."""
     numbers = pd.to_numeric(series, errors="coerce").fillna(0).round()
     return [max(int(v), 0) for v in numbers]
 
@@ -230,37 +230,69 @@ def build_docx(subject, jpgs):
     return buf.getvalue()
 
 
+# Hides the -/+ stepper buttons and browser spin arrows on the mark boxes.
+HIDE_STEPPERS_CSS = """
+<style>
+div[data-testid="stNumberInput"] button { display: none !important; }
+input[type=number]::-webkit-inner-spin-button,
+input[type=number]::-webkit-outer-spin-button {
+    -webkit-appearance: none; margin: 0;
+}
+input[type=number] { -moz-appearance: textfield; }
+</style>
+"""
+
+
 # --------------------------------------------------------------------------
 # Streamlit UI
 # --------------------------------------------------------------------------
-def marks_table(title, item_name, item_labels, key):
-    """Editable table: item label on the left, whole-number marks on the right."""
+def marks_rows(title, item_name, labels, key_prefix):
+    """Table-style section: one row per item, label on the left, whole-number box on the right.
+
+    Each box is a separate input, so the Tab key moves from one row to the next.
+    """
     st.subheader(title)
-    table = pd.DataFrame({
-        item_name: item_labels,
-        "Marks": [np.nan] * len(item_labels),   # blank until a mark is typed
-    })
-    edited = st.data_editor(
-        table,
-        key=key,
-        hide_index=True,
-        num_rows="fixed",
-        disabled=[item_name],
-        column_config={
-            "Marks": st.column_config.NumberColumn(
-                "Marks", min_value=0, max_value=TOTAL_MARKS, step=1, format="%d"),
-        },
-    )
-    return to_int_marks(edited["Marks"])
+    head_left, head_right = st.columns([1, 2])
+    head_left.markdown(f"**{item_name}**")
+    head_right.markdown("**Marks**")
+    values = []
+    for i, label in enumerate(labels):
+        left, right = st.columns([1, 2])
+        left.markdown(f"**{label}**")
+        entered = right.number_input(
+            f"{label} marks", min_value=0, max_value=TOTAL_MARKS, step=1,
+            value=None, format="%d", placeholder="0",
+            key=f"{key_prefix}_{i}", label_visibility="collapsed")
+        values.append(0 if entered is None else int(entered))
+    return values
 
 
-@st.fragment
-def marks_and_charts(subject, n_co):
-    """Tables, totals and charts. Only this part reruns when a mark changes."""
-    co_marks = marks_table("Course outcome marks", "CO", co_labels(n_co),
-                           key=f"co_table_{n_co}")
-    bl_marks = marks_table("Bloom's taxonomy marks", "Bloom Level", bloom_labels(),
-                           key="bloom_table")
+def main():
+    st.set_page_config(page_title="CO Chart Generator", layout="wide")
+    st.markdown(HIDE_STEPPERS_CSS, unsafe_allow_html=True)
+    st.title("CO Chart Generator")
+    st.caption("Type a whole-number mark and press Tab to move to the next row. "
+               "Press Update totals and charts when finished. "
+               f"Both totals must equal {TOTAL_MARKS}.")
+
+    with st.sidebar:
+        st.header("Subject")
+        subject = st.text_input("Subject name (used in file names)", value=SAMPLE_SUBJECT)
+        n_co = int(st.selectbox("Number of course outcomes (COs)",
+                                options=list(range(1, MAX_COS + 1)),
+                                index=SAMPLE_CO_COUNT - 1))
+        st.caption("Changing the number of COs resets the CO table.")
+
+    # One form holds every mark box, so Tab moves between them without
+    # reloading the page. Values are applied when the form is submitted.
+    with st.form("marks_form"):
+        co_marks = marks_rows("Course outcome marks", "CO", co_labels(n_co),
+                              key_prefix=f"co_mark_{n_co}")
+        st.divider()
+        bl_marks = marks_rows("Bloom's taxonomy marks", "Bloom Level", bloom_labels(),
+                              key_prefix="bl_mark")
+        st.divider()
+        st.form_submit_button("Update totals and charts", type="primary")
 
     co_total = sum(co_marks)
     bl_total = sum(bl_marks)
@@ -304,23 +336,6 @@ def marks_and_charts(subject, n_co):
                        build_docx(subject.strip() or "Subject", jpgs),
                        file_name=f"{base}_charts.docx",
                        mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
-
-
-def main():
-    st.set_page_config(page_title="CO Chart Generator", layout="wide")
-    st.title("CO Chart Generator")
-    st.caption("Enter whole-number marks in the tables. Totals and charts update as you go. "
-               f"Both totals must equal {TOTAL_MARKS}.")
-
-    with st.sidebar:
-        st.header("Subject")
-        subject = st.text_input("Subject name (used in file names)", value=SAMPLE_SUBJECT)
-        n_co = st.selectbox("Number of course outcomes (COs)",
-                            options=list(range(1, MAX_COS + 1)),
-                            index=SAMPLE_CO_COUNT - 1)
-        st.caption("Changing the number of COs resets the CO table.")
-
-    marks_and_charts(subject, int(n_co))
 
 
 if __name__ == "__main__":
