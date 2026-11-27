@@ -1,9 +1,16 @@
 """
 CO Chart Generator - charts-only Streamlit app.
 
-Enter the subject, the number of course outcomes (COs), the marks per CO,
-the marks per Bloom's taxonomy level and the number of questions per CO.
-The app draws three charts and lets you download them as JPG images.
+Enter the marks for each course outcome (CO) and each Bloom's taxonomy
+level (L1 to L6). The app draws three charts and lets you download them
+as JPG images.
+
+Chart rules
+  * COs or Bloom levels with 0 marks are left out of their chart.
+  * COURSE OUTCOME MAPPING shows a level per CO, from the CO's marks:
+        1 to 5 marks    -> level 1
+        6 to 10 marks   -> level 2
+        11 or more      -> level 3
 
 Run:  streamlit run app.py
 """
@@ -22,23 +29,35 @@ import streamlit as st  # noqa: E402
 MAX_COS = 12
 BLOOM_LEVELS = 6
 
-# Example values (used as defaults so the charts can be seen immediately).
+# Example values, used as defaults so the charts can be seen immediately.
 SAMPLE_CO_MARKS = [9, 11, 5, 17]
-SAMPLE_CO_QUESTIONS = [5, 7, 1, 5]
 SAMPLE_BLOOM_MARKS = [12, 18, 12, 0, 0, 0]
 
-PALETTE = ["#1F4E79", "#2E75B6", "#9DC3E6", "#F4B183", "#A9D18E", "#FFD966",
-           "#C5B3E6", "#F8CBAD", "#BDD7EE", "#E2EFDA", "#D9D9D9", "#FCE4D6"]
+BAR_COLOR = "#2E75B6"
+BAR_EDGE = "#1F4E79"
+
+# One distinct colour per Bloom level, so the pie slices are easy to tell apart.
+BLOOM_COLORS = {
+    "L1": "#E63946",
+    "L2": "#2A9D8F",
+    "L3": "#F4A261",
+    "L4": "#457B9D",
+    "L5": "#8E44AD",
+    "L6": "#F1C40F",
+}
+
+# Colour per mapping level (1 = light, 3 = dark).
+LEVEL_COLORS = {1: "#9DC3E6", 2: "#2E75B6", 3: "#1F4E79"}
 
 CHART_TITLES = {
     "co_marks": "COURSE OUTCOME-WISE MARK DISTRIBUTION",
     "bloom": "BLOOM'S TAXONOMY LEVEL-WISE MARK DISTRIBUTION",
-    "mapping": "COURSE OUTCOME MAPPING (QUESTIONS PER CO)",
+    "mapping": "COURSE OUTCOME MAPPING",
 }
 
 
 # --------------------------------------------------------------------------
-# Helpers
+# Data helpers
 # --------------------------------------------------------------------------
 def co_labels(n_co):
     return [f"CO{i}" for i in range(1, n_co + 1)]
@@ -46,6 +65,17 @@ def co_labels(n_co):
 
 def bloom_labels():
     return [f"L{i}" for i in range(1, BLOOM_LEVELS + 1)]
+
+
+def level_for_marks(marks):
+    """Mapping level from a CO's marks. 0 means no marks (left out of the chart)."""
+    if marks <= 0:
+        return 0
+    if marks <= 5:
+        return 1
+    if marks <= 10:
+        return 2
+    return 3
 
 
 def _padded(values, size):
@@ -57,7 +87,6 @@ def default_co_table(n_co):
     return pd.DataFrame({
         "CO": co_labels(n_co),
         "Marks": [float(v) for v in _padded(SAMPLE_CO_MARKS, n_co)],
-        "No. of Questions": _padded(SAMPLE_CO_QUESTIONS, n_co),
     })
 
 
@@ -70,6 +99,11 @@ def default_bloom_table():
 
 def _numbers(series):
     return pd.to_numeric(series, errors="coerce").fillna(0).clip(lower=0)
+
+
+def _keep_nonzero(labels, values):
+    pairs = [(lab, val) for lab, val in zip(labels, values) if val > 0]
+    return [p[0] for p in pairs], [p[1] for p in pairs]
 
 
 def safe_name(text):
@@ -86,47 +120,74 @@ def _fig_to_jpg(fig):
     return buf.getvalue()
 
 
-def bar_jpg(subject, labels, values, title, ylabel):
+def _empty_jpg(title):
     fig, ax = plt.subplots(figsize=(9, 5.5))
-    bars = ax.bar(labels, values, color=PALETTE[1], edgecolor=PALETTE[0])
+    ax.text(0.5, 0.5, "No marks entered", ha="center", va="center", fontsize=12)
+    ax.axis("off")
+    ax.set_title(title, fontsize=14, fontweight="bold")
+    return _fig_to_jpg(fig)
+
+
+def co_marks_jpg(cos, marks):
+    labels, values = _keep_nonzero(cos, marks)
+    if not values:
+        return _empty_jpg(CHART_TITLES["co_marks"])
+    fig, ax = plt.subplots(figsize=(9, 5.5))
+    bars = ax.bar(labels, values, color=BAR_COLOR, edgecolor=BAR_EDGE)
     ax.bar_label(bars, padding=3, fontsize=10)
-    ax.set_title(f"{subject}\n{title}", fontsize=13, fontweight="bold")
+    ax.set_title(CHART_TITLES["co_marks"], fontsize=14, fontweight="bold")
     ax.set_xlabel("Course Outcome")
-    ax.set_ylabel(ylabel)
-    ax.set_ylim(0, max([*values, 1]) * 1.15)
+    ax.set_ylabel("Marks")
+    ax.set_ylim(0, max(values) * 1.15)
     ax.grid(axis="y", alpha=0.3)
     ax.spines[["top", "right"]].set_visible(False)
     return _fig_to_jpg(fig)
 
 
-def pie_jpg(subject, labels, values, title):
-    pairs = [(lab, val) for lab, val in zip(labels, values) if val > 0]
+def bloom_jpg(levels, marks):
+    labels, values = _keep_nonzero(levels, marks)
+    if not values:
+        return _empty_jpg(CHART_TITLES["bloom"])
+    total = sum(values)
     fig, ax = plt.subplots(figsize=(8, 7))
-    if pairs:
-        names, vals = zip(*pairs)
-        total = sum(vals)
-        ax.pie(
-            vals,
-            labels=names,
-            colors=[PALETTE[i % len(PALETTE)] for i in range(len(vals))],
-            autopct=lambda p: f"{p:.1f}%\n({round(p * total / 100):g} marks)",
-            startangle=90,
-            wedgeprops={"edgecolor": "white"},
-            textprops={"fontsize": 10},
-        )
-        ax.axis("equal")
-    else:
-        ax.text(0.5, 0.5, "No marks entered", ha="center", va="center")
-        ax.axis("off")
-    ax.set_title(f"{subject}\n{title}", fontsize=13, fontweight="bold")
+    ax.pie(
+        values,
+        labels=labels,
+        colors=[BLOOM_COLORS[lab] for lab in labels],
+        autopct=lambda p: f"{p:.1f}%\n({round(p * total / 100):g} marks)",
+        startangle=90,
+        wedgeprops={"edgecolor": "white"},
+        textprops={"fontsize": 10},
+    )
+    ax.axis("equal")
+    ax.set_title(CHART_TITLES["bloom"], fontsize=14, fontweight="bold")
     return _fig_to_jpg(fig)
 
 
-def build_jpgs(subject, cos, co_marks, co_qs, bloom_names, bl_marks):
+def mapping_jpg(cos, marks):
+    levels = [level_for_marks(m) for m in marks]
+    labels, values = _keep_nonzero(cos, levels)
+    if not values:
+        return _empty_jpg(CHART_TITLES["mapping"])
+    fig, ax = plt.subplots(figsize=(9, 5.5))
+    bars = ax.bar(labels, values, color=[LEVEL_COLORS[v] for v in values],
+                  edgecolor="#1F4E79")
+    ax.bar_label(bars, labels=[f"Level {v}" for v in values], padding=3, fontsize=10)
+    ax.set_title(CHART_TITLES["mapping"], fontsize=14, fontweight="bold")
+    ax.set_xlabel("Course Outcome")
+    ax.set_ylabel("Mapping level")
+    ax.set_yticks([1, 2, 3])
+    ax.set_ylim(0, 3.6)
+    ax.grid(axis="y", alpha=0.3)
+    ax.spines[["top", "right"]].set_visible(False)
+    return _fig_to_jpg(fig)
+
+
+def build_jpgs(cos, co_marks, bloom_names, bl_marks):
     return {
-        "co_marks": bar_jpg(subject, cos, co_marks, CHART_TITLES["co_marks"], "Marks"),
-        "bloom": pie_jpg(subject, bloom_names, bl_marks, CHART_TITLES["bloom"]),
-        "mapping": bar_jpg(subject, cos, co_qs, CHART_TITLES["mapping"], "No. of questions"),
+        "co_marks": co_marks_jpg(cos, co_marks),
+        "bloom": bloom_jpg(bloom_names, bl_marks),
+        "mapping": mapping_jpg(cos, co_marks),
     }
 
 
@@ -144,20 +205,19 @@ def zip_files(files):
 def main():
     st.set_page_config(page_title="CO Chart Generator", layout="wide")
     st.title("CO Chart Generator")
-    st.caption("Enter the totals for each course outcome and Bloom level. "
+    st.caption("Enter the marks for each course outcome and Bloom level. "
                "The charts update as you type and can be downloaded as JPG.")
 
     with st.sidebar:
         st.header("Subject")
-        subject = st.text_input("Subject name", value="Programming in C")
+        subject = st.text_input("Subject name (used in file names)", value="Programming in C")
         n_co = int(st.number_input("Number of course outcomes (COs)",
                                    min_value=1, max_value=MAX_COS, value=4, step=1))
         st.markdown("Changing the number of COs resets the CO table.")
 
     cos = co_labels(n_co)
 
-    st.subheader("1. Course outcome data")
-    st.caption("Marks: total marks for the CO. No. of Questions: questions mapped to the CO.")
+    st.subheader("1. Course outcome marks")
     co_df = st.data_editor(
         default_co_table(n_co),
         key=f"co_table_{n_co}",
@@ -166,12 +226,10 @@ def main():
         disabled=["CO"],
         column_config={
             "Marks": st.column_config.NumberColumn("Marks", min_value=0, step=0.5),
-            "No. of Questions": st.column_config.NumberColumn("No. of Questions",
-                                                              min_value=0, step=1, format="%d"),
         },
     )
 
-    st.subheader("2. Bloom's taxonomy data")
+    st.subheader("2. Bloom's taxonomy marks")
     bl_df = st.data_editor(
         default_bloom_table(),
         key="bloom_table",
@@ -184,17 +242,16 @@ def main():
     )
 
     co_marks = _numbers(co_df["Marks"]).astype(float).tolist()
-    co_qs = _numbers(co_df["No. of Questions"]).astype(int).tolist()
     bl_marks = _numbers(bl_df["Marks"]).astype(float).tolist()
     bloom_names = bloom_labels()
-    subject_clean = subject.strip() or "Subject"
+    base = safe_name(subject)
 
     co_total = sum(co_marks)
     bl_total = sum(bl_marks)
     m1, m2, m3 = st.columns(3)
     m1.metric("Total marks (CO)", f"{co_total:g}")
     m2.metric("Total marks (Bloom)", f"{bl_total:g}")
-    m3.metric("Questions mapped", sum(co_qs))
+    m3.metric("COs with marks", sum(1 for m in co_marks if m > 0))
 
     if co_total == 0 and bl_total == 0:
         st.info("Enter marks in the tables to generate the charts.")
@@ -203,8 +260,7 @@ def main():
         st.warning(f"CO marks total ({co_total:g}) does not equal Bloom marks total "
                    f"({bl_total:g}). Check the two tables.")
 
-    jpgs = build_jpgs(subject_clean, cos, co_marks, co_qs, bloom_names, bl_marks)
-    base = safe_name(subject_clean)
+    jpgs = build_jpgs(cos, co_marks, bloom_names, bl_marks)
     jpg_names = {
         "co_marks": f"{base}_CO_marks.jpg",
         "bloom": f"{base}_Bloom_marks.jpg",
@@ -214,10 +270,10 @@ def main():
     st.subheader("Charts")
     c1, c2 = st.columns(2)
     with c1:
-        st.image(jpgs["co_marks"], caption=CHART_TITLES["co_marks"])
+        st.image(jpgs["co_marks"])
     with c2:
-        st.image(jpgs["bloom"], caption=CHART_TITLES["bloom"])
-    st.image(jpgs["mapping"], caption=CHART_TITLES["mapping"])
+        st.image(jpgs["bloom"])
+    st.image(jpgs["mapping"])
 
     st.subheader("Downloads")
     d1, d2, d3, d4 = st.columns(4)
