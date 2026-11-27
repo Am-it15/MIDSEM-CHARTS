@@ -20,6 +20,7 @@ import re
 import zipfile
 
 import matplotlib
+import numpy as np
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
@@ -148,24 +149,37 @@ def bloom_jpg(levels, marks):
     if not values:
         return _empty_jpg(CHART_TITLES["bloom"])
     total = sum(values)
-    # Name, percentage and marks are written outside each slice.
-    slice_text = [
-        f"{lab}\n{val / total * 100:.1f}% ({val:g} marks)"
-        for lab, val in zip(labels, values)
-    ]
     fig, ax = plt.subplots(figsize=(9, 7))
-    ax.pie(
+    wedges, _ = ax.pie(
         values,
-        labels=slice_text,
         colors=[BLOOM_COLORS[lab] for lab in labels],
-        labeldistance=1.15,
         startangle=90,
         counterclock=False,
         wedgeprops={"edgecolor": "white"},
-        textprops={"fontsize": 10},
     )
+    # Each label sits outside the pie and is joined to its slice by a leader line.
+    for lab, val, wedge in zip(labels, values, wedges):
+        angle = (wedge.theta2 - wedge.theta1) / 2.0 + wedge.theta1
+        x = np.cos(np.deg2rad(angle))
+        y = np.sin(np.deg2rad(angle))
+        align = "left" if x >= 0 else "right"
+        ax.annotate(
+            f"{lab}: {val / total * 100:.1f}%",
+            xy=(x, y),
+            xytext=(1.25 * np.sign(x), 1.25 * y),
+            ha=align,
+            va="center",
+            fontsize=11,
+            arrowprops={
+                "arrowstyle": "-",
+                "color": "#444444",
+                "connectionstyle": f"angle,angleA=0,angleB={angle}",
+            },
+        )
+    ax.set_xlim(-1.6, 1.6)
+    ax.set_ylim(-1.45, 1.6)
     ax.axis("equal")
-    ax.set_title(CHART_TITLES["bloom"], fontsize=14, fontweight="bold")
+    ax.set_title(CHART_TITLES["bloom"], fontsize=14, fontweight="bold", pad=28)
     return _fig_to_jpg(fig)
 
 
